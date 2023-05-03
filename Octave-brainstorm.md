@@ -20,3 +20,71 @@ As for actual (basic so far) liballocs questions:
   - Yes although that is the simplest kind of instrumentation, just for system calls. I think this means I should work on the documentation so that it itemises what kinds of instrumentation are done. Basically all syscalls that 'might' be interesting are clobbered into `ud2` instructions and run in a `SIGILL` handler. This is indeed what libsystrap handles. One of my big to-do items is to be more selective about this syscall instrumentation and also cache the instrumentation points in the filesystem, since there is a noticeable startup delay from scanning all instructions as they are loaded. I used to avoid this with mega-hacks (knowing roughly where in libc was important to trap) but that has been invalidated by time, so currently it does the expensive thing.
 - curious about fake-libunwind and why it's needed
   - Using 'real' libunwind (which uses DWARF frame information) used to be slower than `-fno-omit-frame-pointer` and the fake libunwind (which was just a really simple/fast stack walker using frame pointers). There probably still is some time penalty, but I am worrying about it less for the moment. I want to integrate the 'compiled frame information' work from OOPSLA 2019, which will definitely eliminate the problem, but that is not done yet. Basically it would mean generating a further kind of metadata, 'compiled' from the DWARF frame information. Though a modified libunwind is still needed in that case. Probably this should be vendored locally and linked privately into liballocs.
+
+03/05: More build related questions, since I'm running out of time and I don't quite have everything running like I want it to, even now :(
+
+For running with the latest liballocs version (within the latest Docker container): I can build it, as described previously, but no dice for libcrunch. A `make` fails at the end, spending ages and much CPU effort on `allocsld: jumping to system ld.so entry point 0x555555557090 with rsp 0x7fff73e964b0` before segfaulting. See trace
+```
+LD_PRELOAD="/home/user/libcrunch/src/libcrunch_preload.so" ./hello
+Hello from allocsld!
+We think we are not the program
+AT_PHDR is 0x5615b2a00040
+AT_PHENT is 0x38
+AT_PHNUM is 0x7
+AT_BASE is 0x555555556000
+AT_ENTRY is 0x5615b2a00db0
+AT_EXECFN is 0x7fff73e97ff0 (./hello)
+allocsld: jumping to system ld.so entry point 0x555555557090 with rsp 0x7fff73e964b0
+Segmentation fault (core dumped)
+```
+
+Only diff with master is 
+```
++//#include "heap_index.h"
++#include "generic_malloc_index.h" 
+```
+
+as discussed, and I suppose this in the frontend/c Makefile if you care
+```
+-OCAMLFLAGS += -I $(dir $(THIS_MAKEFILE))/lib -I $(LIBALLOCS_BASE)/tools/lang/c/cilallocs #-I $(dir $(wildcard $(shell which $(CILLY))/../lib/ocaml/*/cil))
++OCAMLFLAGS += -I $(dir $(THIS_MAKEFILE))/lib -I $(LIBALLOCS_BASE)/tools/lang/c/cilallocs -I /usr/local/src/liballocs/contrib/cil/lib/cil/
+```
+
+Can't run pycallocs without a working libcrunch_preload.so, I'm afraid..
+
+For running with an older liballocs version (90b819a6b04be18977772294c502fbcbc3a1675a):
+
+Tried building liballocs with a version from 2019 which I assumed may work better. Here's a Dockerfile patch for it (the `sed` shenanigans are because `git config --global url."https://".insteadOf git://` never worked for some reason)
+```
+diff --git a/buildtest/ubuntu-18.04/Dockerfile b/buildtest/ubuntu-18.04/Dockerfile
+index b1d5499..2bcb394 100644
+--- a/buildtest/ubuntu-18.04/Dockerfile
++++ b/buildtest/ubuntu-18.04/Dockerfile
+@@ -1,7 +1,7 @@
+ FROM ubuntu:18.04
+ 
+ ARG user
+-RUN apt-get update && apt-get install -y sudo
++RUN apt-get update && apt update && apt-get install -y sudo
+ RUN adduser ${user:-user} && \
+     echo "${user:-user} ALL=(root) NOPASSWD:ALL" > /etc/sudoers && \
+     chmod 0440 /etc/sudoers
+@@ -26,6 +26,11 @@ RUN sudo apt-get install -y libelf-dev libdw-dev \
+        libunwind-dev libc6-dev-i386 zlib1g-dev libc6-dbg \
+        libboost-iostreams-dev libboost-regex-dev libboost-serialization-dev libboost-filesystem-dev
+ RUN cd /usr/local/src && git clone https://github.com/stephenrkell/liballocs.git
++RUN cd /usr/local/src/liballocs && git checkout 90b819a6b04be18977772294c502fbcbc3a1675a
++RUN cd /usr/local/src/liballocs &&  \
++    sed -i 's/git:\/\//https:\/\//g' .gitmodules && \
++    git submodule update --init && \
++    find . -name ".gitmodules" -type f -exec sed -i 's/git:\/\//https:\/\//g' {} \;
+ RUN cd /usr/local/src/liballocs && \
+    git submodule update --init --recursive && \
+    make -C contrib -j4
+```
+...however, this command (also in the Dockerfile) fails: `make -f tools/Makefile.meta /usr/lib/meta/lib/x86_64-linux-gnu/libc-2.27.so-meta.c`.
+Quite a bit going on in that Makefile and related scripts, so not confident I can debug it efficiently. Far as I can tell, it could all be caused by the file `/lib/x86_64-linux-gnu/.debug/libc-2.27.so` not being properly created. Anyway, if you have any idea why it'd not be functional, that'd be great. Alternatively, if you have a docker image laying around with a working libcrunch, that could work too.
+
+As for actual liballocs questions:
+- pageindex.c is for the allocator tree, I assume? It's hard to parse since it's quite long, but the term "bigalloc/bigallocation" stands out to me. What is that referring to in this context?
+
