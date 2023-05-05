@@ -50,11 +50,13 @@ as discussed, and I suppose this in the frontend/c Makefile if you care
 +OCAMLFLAGS += -I $(dir $(THIS_MAKEFILE))/lib -I $(LIBALLOCS_BASE)/tools/lang/c/cilallocs -I /usr/local/src/liballocs/contrib/cil/lib/cil/
 ```
 
-Can't run pycallocs without a working libcrunch_preload.so, I'm afraid..
+Can't run pycallocs without a working libcrunch_preload.so, I'm afraid.
+* Yes. This isn't going to work on current liballocs until I forward-port libcrunch. I had forgotten that pycallocs uses libcrunch at all. It may be best to eliminate that dependency but again that is one for me.
 
 For running with an older liballocs version (90b819a6b04be18977772294c502fbcbc3a1675a):
 
 Tried building liballocs with a version from 2019 which I assumed may work better. Here's a Dockerfile patch for it (the `sed` shenanigans are because `git config --global url."https://".insteadOf git://` never worked for some reason)
+* yes, GitHub-side changes mean that 'git://' no longer works
 ```
 diff --git a/buildtest/ubuntu-18.04/Dockerfile b/buildtest/ubuntu-18.04/Dockerfile
 index b1d5499..2bcb394 100644
@@ -84,7 +86,8 @@ index b1d5499..2bcb394 100644
 ```
 ...however, this command (also in the Dockerfile) fails: `make -f tools/Makefile.meta /usr/lib/meta/lib/x86_64-linux-gnu/libc-2.27.so-meta.c`.
 Quite a bit going on in that Makefile and related scripts, so not confident I can debug it efficiently. Far as I can tell, it could all be caused by the file `/lib/x86_64-linux-gnu/.debug/libc-2.27.so` not being properly created. Anyway, if you have any idea why it'd not be functional, that'd be great. Alternatively, if you have a docker image laying around with a working libcrunch, that could work too.
+* OK, this is quite a lot easier to fix. The file you mentioned should be in the libc6-dbg package from Ubuntu. Can you get a shell on the Docker image and investigate what's in that package? Basically for every executable file /path/to/F, tools/Makefile.meta knows how to build a file `/usr/lib/meta/path/to/F-meta.so` and this is where its metadata (type information, allocation site information, etc) resides. The main thing needed is the DWARF information for the original file, here `/lib/x86_64-linux-gnu/libc-2.27.so`. The scripts seem to think it is in `/lib/x86_64-linux-gnu/.debug/libc-2.27.so` but perhaps that is not the case in later versions of Ubuntu 18.04 (sadly not a 100% stable target).
 
 As for actual liballocs questions:
 - pageindex.c is for the allocator tree, I assume? It's hard to parse since it's quite long, but the term "bigalloc/bigallocation" stands out to me. What is that referring to in this context?
-
+* The tree really consists of allocations, not allocators, although some of my writing is guilty of not being accurate about this since it eases exposition. A `big_allocation` means an allocation that is explicitly represented in the tree. All but the very deepest-level (smallest) allocations have a bigalloc record, and these are linked together into a tree. For example, given a bunch of `malloc` chunks, there is a `big_allocation` representing the `malloc` arena. There is no `big_allocation` for the chunks themselves because we rely on the allocator being able (or being instrumented) to identify its own 'small' chunks. Above the arena in the tree, there is another bigalloc for the memory mapping that holds the arena. The `pageindex` is a structure for shortcutting the lookup through the tree: it points to the deepest bigalloc that fully spans any page-sized region of the address space.
