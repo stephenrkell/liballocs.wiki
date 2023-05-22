@@ -113,3 +113,13 @@ Hey Stephen, I believe you explained it in a previous call, but I'm confused abo
 ~~This is also relevant since I need to rely on the lifetime policies code for pycallocs to have access to it (else we get `undefined symbol: __liballocs_detach_lifetime_policy`), and I'm struggling to modify the build pipeline so that it can indeed access them. Or rather I feel my changes should guarantee it finds those symbols, but it doesn't, so my understanding of how the libs/build targets all work is lacking in some way.~~ (ooh nevermind, I see the issue. I was building without preloading liballocs, missing the fact that I removed it preloading with libcrunch, AND that libcrunch encapsulated the liballocs code as indicated in the liballocs/src Makefile by it needing a static lib `liballocs.a`. It now builds! And segfaults unsurprisingly. So that question doesn't need answers anymore, I understand now why my changes had no impact)
 
 Also, not directly relevant to liballocs but while I'm at it, cilly seems to dislike the -g3 flag, as it omits my user-defined macros (think `#define ABC "test macro"`) from the final code, while gcc works just fine. I'll take a deeper look once I fix the previous issue, but maybe you'll have some idea why that is.
+
+22/05: Possible liballocs bug report:
+```
+$ LD_PRELOAD=/usr/local/src/liballocs/lib/liballocs_preload.so ls
+ls: Saw ld.so with a hole in... checking the middle chunk is free
+ls: Saw ld.so with a hole in... mapping the middle chunk
+Segmentation fault
+```
+Even if ls wasn't compiled with allocscc, this shouldn't segfault, should it? No such segfault with `echo "hi"` but I assume that does not even need to perform an allocation, so it's no wonder. Will open an issue if this doesn't seem normal.
+Relevant since I rely on `liballocs_preload.so` with pycallocs, and I call it as such: `LD_PRELOAD=/usr/local/src/liballocs/lib/liballocs_preload.so ../venv/bin/python3 $*`; which, as mentioned, crashes. Based on the original pycallocs command which was the exact same, except that it relied on `libcrunch_preload.so`.
